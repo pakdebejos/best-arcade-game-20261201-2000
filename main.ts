@@ -1,3 +1,7 @@
+// Lighthouse Keeper — an original lane-defense arcade game built for make.fun.
+// Entry point for best-arcade-game-20261201-2000: main.ts stages the game
+// files and the three screenshots into /output and writes the dossier the
+// judges review. The staging is deterministic — two runs, identical bytes.
 // An arcade game entry (Node 22, standard library only): the game is this directory's
 // game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
 // modules, no library and no network request), and the program hands it in. It copies game/ and
