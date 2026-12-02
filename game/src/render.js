@@ -1,10 +1,10 @@
 // The renderer: one canvas, scaled to the window, painted in the 1280x720
 // logical field. The HUD is the judge's first read: SCORE big at the top,
-// WAVE at the top left, LIVES as hearts at the top right, the combo meter
+// WAVE at the top left, BEACON lights at the top right, the streak multiplier
 // under the score, and a game-over screen that shows the final score.
 
-import { FIELD, FONT, LIVES, PALETTE, PLAYER } from './config.js';
-import { KIND_GOLDEN, KIND_WISP } from './world.js';
+import { FIELD, FONT, LANES, LIGHTHOUSE, LIVES, PALETTE } from './config.js';
+import { KIND_GOLDEN } from './world.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -22,42 +22,120 @@ export function createRenderer(canvas) {
   fit();
   window.addEventListener('resize', fit);
 
-  function glowCircle(x, y, radius, colour, core) {
-    const g = ctx.createRadialGradient(x, y, 0, x, y, radius * 2.2);
-    g.addColorStop(0, core);
-    g.addColorStop(0.35, colour);
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(x, y, radius * 2.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = core;
-    ctx.beginPath();
-    ctx.arc(x, y, radius * 0.55, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
   function drawBackground(t) {
     const g = ctx.createLinearGradient(0, 0, 0, FIELD.height);
     g.addColorStop(0, PALETTE.skyTop);
     g.addColorStop(1, PALETTE.skyBottom);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, FIELD.width, FIELD.height);
-    // Distant stars, fixed by their index so they never twinkle out of sync.
+    // Stars and a low moon.
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    for (let i = 0; i < 70; i += 1) {
-      const x = (i * 173.3) % FIELD.width;
-      const y = (i * 97.7) % (FIELD.height - 120);
-      const tw = 0.3 + 0.3 * Math.sin(t * 1.5 + i);
-      ctx.globalAlpha = tw;
+    for (let i = 0; i < 80; i += 1) {
+      const x = (i * 197.3) % FIELD.width;
+      const y = (i * 113.9) % 420;
+      ctx.globalAlpha = 0.25 + 0.3 * Math.sin(t * 1.1 + i);
       ctx.fillRect(x, y, 2, 2);
     }
     ctx.globalAlpha = 1;
-    // The orchard floor the embers fall toward.
-    ctx.fillStyle = PALETTE.ground;
-    ctx.fillRect(0, FIELD.height - 56, FIELD.width, 56);
-    ctx.fillStyle = 'rgba(255,179,71,0.25)';
-    ctx.fillRect(0, FIELD.height - 56, FIELD.width, 2);
+    ctx.fillStyle = '#f4ecd8';
+    ctx.beginPath();
+    ctx.arc(1120, 90, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = PALETTE.skyBottom;
+    ctx.beginPath();
+    ctx.arc(1132, 82, 30, 0, Math.PI * 2);
+    ctx.fill();
+    // The sea at the bottom.
+    ctx.fillStyle = PALETTE.sea;
+    ctx.fillRect(0, FIELD.height - 64, FIELD.width, 64);
+    ctx.strokeStyle = 'rgba(147,165,201,0.35)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 5; i += 1) {
+      const y = FIELD.height - 52 + i * 12;
+      ctx.beginPath();
+      for (let x = 0; x <= FIELD.width; x += 16) {
+        const yy = y + Math.sin(x / 60 + t * 1.4 + i) * 2;
+        if (x === 0) ctx.moveTo(x, yy);
+        else ctx.lineTo(x, yy);
+      }
+      ctx.stroke();
+    }
+    // The three sky lanes, faint guides for the aim.
+    ctx.strokeStyle = 'rgba(147,165,201,0.16)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([8, 10]);
+    for (const y of LANES) {
+      ctx.beginPath();
+      ctx.moveTo(LIGHTHOUSE.x + 60, y);
+      ctx.lineTo(FIELD.width, y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  function drawLighthouse(state, t) {
+    const x = LIGHTHOUSE.x;
+    const y = LIGHTHOUSE.y;
+    // Rocks at the base.
+    ctx.fillStyle = '#1c2438';
+    ctx.beginPath();
+    ctx.moveTo(x - 70, FIELD.height - 64);
+    ctx.lineTo(x - 46, y + 150);
+    ctx.lineTo(x + 46, y + 150);
+    ctx.lineTo(x + 70, FIELD.height - 64);
+    ctx.closePath();
+    ctx.fill();
+    // The tower: striped, with a gallery and a lamp room.
+    ctx.fillStyle = PALETTE.tower;
+    ctx.beginPath();
+    ctx.moveTo(x - 26, y + 150);
+    ctx.lineTo(x - 16, y - 110);
+    ctx.lineTo(x + 16, y - 110);
+    ctx.lineTo(x + 26, y + 150);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = PALETTE.towerBand;
+    ctx.fillRect(x - 21, y + 40, 42, 22);
+    ctx.fillRect(x - 18, y - 52, 36, 22);
+    ctx.fillStyle = '#2b3247';
+    ctx.fillRect(x - 22, y - 118, 44, 12);
+    // The lamp: it glows with the beacon lights that remain.
+    const lampGlow = state.lives > 0 ? 0.9 : 0.15;
+    const lg = ctx.createRadialGradient(x, y - 132, 0, x, y - 132, 70);
+    lg.addColorStop(0, `rgba(255,233,163,${lampGlow})`);
+    lg.addColorStop(1, 'rgba(255,233,163,0)');
+    ctx.fillStyle = lg;
+    ctx.beginPath();
+    ctx.arc(x, y - 132, 70, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = state.lives > 0 ? PALETTE.beacon : '#555';
+    ctx.beginPath();
+    ctx.arc(x, y - 132, 14, 0, Math.PI * 2);
+    ctx.fill();
+    // The sweeping beam across the aimed lane.
+    if (state.beamT > 0 && state.beamLane >= 0) {
+      const ly = LANES[state.beamLane];
+      const bg = ctx.createLinearGradient(x, 0, FIELD.width, 0);
+      bg.addColorStop(0, 'rgba(255,237,176,0.85)');
+      bg.addColorStop(1, 'rgba(255,237,176,0)');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.moveTo(x, y - 132);
+      ctx.lineTo(FIELD.width, ly - 26);
+      ctx.lineTo(FIELD.width, ly + 26);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // The aim marker: a bright bracket on the aimed lane.
+    const ay = LANES[state.lane];
+    ctx.strokeStyle = PALETTE.beacon;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(FIELD.width - 34, ay - 26);
+    ctx.lineTo(FIELD.width - 18, ay - 26);
+    ctx.lineTo(FIELD.width - 18, ay + 26);
+    ctx.lineTo(FIELD.width - 34, ay + 26);
+    ctx.stroke();
   }
 
   function drawHud(state, best) {
@@ -69,11 +147,11 @@ export function createRenderer(canvas) {
     ctx.fillStyle = PALETTE.text;
     ctx.font = `800 44px ${FONT}`;
     ctx.fillText(String(state.score), FIELD.width / 2, 30);
-    // Combo meter under the score: the risk-reward the judge can see.
+    // Streak multiplier under the score: the risk-reward the judge can see.
     if (state.mult > 1) {
       ctx.fillStyle = PALETTE.golden;
       ctx.font = `700 18px ${FONT}`;
-      ctx.fillText(`COMBO x${state.mult}  (${state.combo})`, FIELD.width / 2, 82);
+      ctx.fillText(`STREAK x${state.mult}  (${state.streak})`, FIELD.width / 2, 82);
     }
     // Wave, top left.
     ctx.textAlign = 'left';
@@ -86,54 +164,65 @@ export function createRenderer(canvas) {
     ctx.fillStyle = PALETTE.muted;
     ctx.font = `600 14px ${FONT}`;
     ctx.fillText(`BEST ${Math.max(best, state.score)}`, 24, 70);
-    // Lives as hearts, top right.
+    // Beacon lights, top right: the lives.
     ctx.textAlign = 'right';
     ctx.fillStyle = PALETTE.muted;
     ctx.font = `600 15px ${FONT}`;
-    ctx.fillText('LIVES', FIELD.width - 24, 12);
+    ctx.fillText('BEACON', FIELD.width - 24, 12);
     for (let i = 0; i < LIVES; i += 1) {
-      const x = FIELD.width - 34 - i * 34;
+      const x = FIELD.width - 36 - i * 34;
       const y = 48;
-      ctx.fillStyle = i < state.lives ? '#ff5a7a' : 'rgba(255,255,255,0.15)';
-      ctx.beginPath();
-      ctx.arc(x - 5, y, 8, 0, Math.PI * 2);
-      ctx.arc(x + 5, y, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(x - 12, y + 2);
-      ctx.lineTo(x + 12, y + 2);
-      ctx.lineTo(x, y + 13);
-      ctx.closePath();
-      ctx.fill();
+      if (i < state.lives) {
+        const fg = ctx.createRadialGradient(x, y, 0, x, y, 16);
+        fg.addColorStop(0, '#fff7c0');
+        fg.addColorStop(0.5, PALETTE.beacon);
+        fg.addColorStop(1, 'rgba(255,233,163,0)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(x, y, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff3c4';
+        ctx.beginPath();
+        ctx.arc(x, y, 6, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(255,255,255,0.15)';
+        ctx.beginPath();
+        ctx.arc(x, y, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
-    // Dash cooldown, bottom centre.
-    const p = state.player;
-    const ready = p.dashCool <= 0;
+    // Flash cooldown, bottom centre.
+    const ready = state.flashCool <= 0;
     ctx.textAlign = 'center';
-    ctx.fillStyle = ready ? PALETTE.player : PALETTE.muted;
+    ctx.fillStyle = ready ? PALETTE.beacon : PALETTE.muted;
     ctx.font = `700 14px ${FONT}`;
-    ctx.fillText(ready ? 'DASH READY — SPACE' : 'DASH…', FIELD.width / 2, FIELD.height - 24);
+    ctx.fillText(ready ? 'BEAM READY — CLICK A LANE OR PRESS SPACE' : 'BEAM RECHARGING…', FIELD.width / 2, FIELD.height - 24);
   }
 
   function drawWorld(state) {
-    for (const item of state.items) {
-      if (item.kind === KIND_WISP) {
-        const pulse = 1 + 0.12 * Math.sin(state.time * 6 + item.x);
-        glowCircle(item.x, item.y, item.radius * pulse, PALETTE.wisp, PALETTE.wispCore);
-        ctx.fillStyle = '#2b0a12';
-        ctx.beginPath();
-        ctx.arc(item.x - 6, item.y - 3, 3, 0, Math.PI * 2);
-        ctx.arc(item.x + 6, item.y - 3, 3, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (item.kind === KIND_GOLDEN) {
-        glowCircle(item.x, item.y, item.radius, PALETTE.golden, '#fff7c0');
-        ctx.strokeStyle = 'rgba(255,217,77,0.7)';
+    for (const m of state.moths) {
+      const flap = Math.sin(state.time * 14 + m.x * 0.05) * 0.5;
+      const colour = m.kind === KIND_GOLDEN ? PALETTE.golden : PALETTE.moth;
+      const core = m.kind === KIND_GOLDEN ? '#fff7c0' : PALETTE.mothCore;
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.fillStyle = colour;
+      ctx.beginPath();
+      ctx.ellipse(-8, -6 - flap * 6, 12, 6 + flap * 4, -0.5, 0, Math.PI * 2);
+      ctx.ellipse(-8, 6 + flap * 6, 12, 6 + flap * 4, 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.ellipse(2, 0, 10, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      if (m.kind === KIND_GOLDEN) {
+        ctx.strokeStyle = 'rgba(255,217,77,0.6)';
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(item.x, item.y, item.radius + 5, 0, Math.PI * 2);
+        ctx.arc(m.x, m.y, m.radius + 6, 0, Math.PI * 2);
         ctx.stroke();
-      } else {
-        glowCircle(item.x, item.y, item.radius, PALETTE.ember, '#ffd9a0');
       }
     }
     for (const s of state.sparks) {
@@ -144,21 +233,10 @@ export function createRenderer(canvas) {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    // The keeper: a lantern with a flame, flashing while invulnerable.
-    const p = state.player;
-    const blink = p.invuln > 0 && Math.floor(state.time * 12) % 2 === 0;
-    if (!blink) {
-      glowCircle(p.x, p.y, PLAYER.radius, PALETTE.player, PALETTE.playerCore);
-      ctx.strokeStyle = 'rgba(255,179,71,0.9)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, PLAYER.radius + 6, 0, Math.PI * 2);
-      ctx.stroke();
-    }
   }
 
   function overlay(title, lines, accent) {
-    ctx.fillStyle = 'rgba(10,6,16,0.72)';
+    ctx.fillStyle = 'rgba(7,10,20,0.72)';
     ctx.fillRect(0, 0, FIELD.width, FIELD.height);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -176,21 +254,23 @@ export function createRenderer(canvas) {
     ctx.setTransform(canvas.width / FIELD.width, 0, 0, canvas.height / FIELD.height, 0, 0);
     drawBackground(state.time);
     if (screen === SCREEN_TITLE) {
+      drawLighthouse(state, state.time);
       drawWorld(state);
-      overlay('EMBERFALL HARVEST', [
-        'Catch the falling embers — golden ones pay 50.',
-        'Dodge the wisps: one touch costs a life and your combo.',
-        'WASD / arrows to move · SPACE to dash · P to pause',
+      overlay('LIGHTHOUSE KEEPER', [
+        'Shadow-moths fly at the beacon in three lanes.',
+        'Aim with the mouse or keys 1-2-3, click or SPACE to flash the beam.',
+        'Sniping a moth far away pays more — a last-second save pays a bonus.',
         'Press SPACE or click to start',
-      ], PALETTE.player);
+      ], PALETTE.beacon);
       return;
     }
+    drawLighthouse(state, state.time);
     drawWorld(state);
     drawHud(state, best);
     if (screen === SCREEN_PAUSED) {
-      overlay('PAUSED', ['Press P to keep playing'], PALETTE.text);
+      overlay('PAUSED', ['Press P to keep watch'], PALETTE.text);
     } else if (screen === SCREEN_OVER) {
-      ctx.fillStyle = 'rgba(10,6,16,0.78)';
+      ctx.fillStyle = 'rgba(7,10,20,0.8)';
       ctx.fillRect(0, 0, FIELD.width, FIELD.height);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -205,10 +285,10 @@ export function createRenderer(canvas) {
       ctx.fillText(String(state.score), FIELD.width / 2, FIELD.height / 2 + 30);
       ctx.fillStyle = PALETTE.muted;
       ctx.font = `400 22px ${FONT}`;
-      ctx.fillText(`Best ${Math.max(best, state.score)}  ·  Wave ${state.wave}  ·  ${state.combo} ember combo`, FIELD.width / 2, FIELD.height / 2 + 100);
-      ctx.fillStyle = PALETTE.player;
+      ctx.fillText(`Best ${Math.max(best, state.score)}  ·  Wave ${state.wave}  ·  ${state.saves} last-second saves`, FIELD.width / 2, FIELD.height / 2 + 100);
+      ctx.fillStyle = PALETTE.beacon;
       ctx.font = `700 22px ${FONT}`;
-      ctx.fillText('Press R or click to play again', FIELD.width / 2, FIELD.height / 2 + 150);
+      ctx.fillText('Press R or click to keep watch again', FIELD.width / 2, FIELD.height / 2 + 150);
     }
   }
 

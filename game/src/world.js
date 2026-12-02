@@ -1,59 +1,50 @@
-// The world: embers fall, golden embers drift wide, wisps chase the keeper.
-// Collecting builds a combo multiplier; a wisp's touch costs a life and
-// resets the combo. Waves quicken the fall and add wisps every second wave.
+// The world: shadow-moths fly in from the right in three lanes toward the
+// lighthouse. Flash the beam in a lane to zap the nearest moth in it; a moth
+// that reaches the lighthouse dims one beacon light. Sniping a moth far away
+// pays more than zapping it close; a last-second save pays a bonus. A clean
+// streak of zaps raises the multiplier; a breach resets it. Waves quicken
+// the moths and add golden zigzag moths worth five times as much.
 
-import { COMBO, EMBER, FIELD, GOLDEN, LIVES, PLAYER, POOL_SIZE, WAVE, WISP } from './config.js';
+import { FIELD, FLASH, GOLDEN, LANES, LIGHTHOUSE, LIVES, MOTH, POOL_SIZE, STREAK, WAVE } from './config.js';
 
 export const EVENT_HIT = 1;
 export const EVENT_OVER = 2;
 export const EVENT_COLLECT = 4;
-export const KIND_EMBER = 'ember';
+export const EVENT_SAVE = 8;
+export const KIND_MOTH = 'moth';
 export const KIND_GOLDEN = 'golden';
-export const KIND_WISP = 'wisp';
 
 export function createWorld(random) {
   const state = {
     score: 0,
     lives: LIVES,
     wave: 1,
-    combo: 0,
+    streak: 0,
     mult: 1,
     time: 0,
-    player: {
-      x: FIELD.width / 2, y: FIELD.height - 120,
-      vx: 0, vy: 0,
-      dashT: 0, dashCool: 0, invuln: 0, facing: 0,
-    },
-    items: [],
+    lane: 1,
+    flashCool: 0,
+    beamLane: -1,
+    beamT: 0,
+    saves: 0,
+    moths: [],
     sparks: [],
   };
-  let emberTimer = 0.4;
-  let goldenTimer = GOLDEN.interval;
-  let wispTimer = 6;
+  let spawnTimer = 0.8;
 
-  function spawnEmber(golden) {
-    if (state.items.length >= POOL_SIZE) return;
-    const x = random.range(40, FIELD.width - 40);
-    state.items.push({
-      kind: golden ? KIND_GOLDEN : KIND_EMBER,
-      x, y: -20,
-      radius: golden ? GOLDEN.radius : EMBER.radius,
-      speed: (golden ? GOLDEN.fallSpeed : EMBER.fallSpeed + random.range(0, EMBER.fallJitter))
-        + (state.wave - 1) * 9,
-      swayPhase: random.range(0, Math.PI * 2),
-      swaySpeed: random.range(0.8, 1.6),
-      active: true,
-    });
-  }
-
-  function spawnWisp() {
-    if (state.items.length >= POOL_SIZE) return;
-    const side = random.int(0, 3);
-    const x = side === 0 ? 30 : side === 1 ? FIELD.width - 30 : random.range(60, FIELD.width - 60);
-    const y = side === 2 ? 30 : side === 3 ? FIELD.height - 30 : random.range(60, FIELD.height - 60);
-    state.items.push({
-      kind: KIND_WISP, x, y, radius: WISP.radius,
-      speed: WISP.speed + (state.wave - 1) * WISP.speedPerWave,
+  function spawnMoth() {
+    if (state.moths.length >= POOL_SIZE) return;
+    const golden = state.wave >= GOLDEN.fromWave && random.next() < GOLDEN.chance;
+    const lane = random.int(0, LANES.length - 1);
+    state.moths.push({
+      kind: golden ? KIND_GOLDEN : KIND_MOTH,
+      lane,
+      x: FIELD.width + 30,
+      y: LANES[lane],
+      radius: golden ? GOLDEN.radius : MOTH.radius,
+      speed: (golden ? GOLDEN.speed : MOTH.speed) + (state.wave - 1) * MOTH.speedPerWave,
+      zigPhase: random.range(0, Math.PI * 2),
+      zigSpeed: random.range(1.4, 2.4),
       active: true,
     });
   }
@@ -62,7 +53,7 @@ export function createWorld(random) {
     for (let i = 0; i < count; i += 1) {
       state.sparks.push({
         x, y, colour,
-        vx: random.range(-160, 160), vy: random.range(-190, 40),
+        vx: random.range(-150, 150), vy: random.range(-160, 60),
         life: random.range(0.3, 0.7), max: 0.7,
       });
     }
@@ -73,125 +64,91 @@ export function createWorld(random) {
     state.score = 0;
     state.lives = LIVES;
     state.wave = 1;
-    state.combo = 0;
+    state.streak = 0;
     state.mult = 1;
     state.time = 0;
-    state.player.x = FIELD.width / 2;
-    state.player.y = FIELD.height - 120;
-    state.player.vx = 0;
-    state.player.vy = 0;
-    state.player.dashT = 0;
-    state.player.dashCool = 0;
-    state.player.invuln = 0;
-    state.items.length = 0;
+    state.lane = 1;
+    state.flashCool = 0;
+    state.beamLane = -1;
+    state.beamT = 0;
+    state.saves = 0;
+    state.moths.length = 0;
     state.sparks.length = 0;
-    emberTimer = 0.4;
-    goldenTimer = GOLDEN.interval;
-    wispTimer = 6;
+    spawnTimer = 0.8;
   }
 
-  function step(dt, dir, dash, attract) {
+  function step(dt, aim, attract) {
     let events = 0;
-    const p = state.player;
     state.time += dt;
     state.wave = Math.min(WAVE.max, 1 + Math.floor(state.time / WAVE.seconds));
+    state.lane = aim.lane;
+    if (state.flashCool > 0) state.flashCool = Math.max(0, state.flashCool - dt);
+    if (state.beamT > 0) state.beamT -= dt;
 
-    // Spawning: embers quicken with the wave; golden embers stay rare;
-    // wisps join from wave 2, one more every second wave.
-    emberTimer -= dt;
-    if (emberTimer <= 0) {
-      spawnEmber(false);
-      const interval = Math.max(EMBER.minInterval, EMBER.interval * Math.pow(EMBER.intervalScale, state.wave - 1));
-      emberTimer = interval * random.range(0.7, 1.3);
-    }
-    goldenTimer -= dt;
-    if (goldenTimer <= 0) {
-      spawnEmber(true);
-      goldenTimer = GOLDEN.interval * random.range(0.8, 1.4);
-    }
-    const wispTarget = Math.min(WISP.maxCount, 1 + Math.floor((state.wave - 1) / 2));
-    const wisps = state.items.filter((i) => i.active && i.kind === KIND_WISP).length;
-    wispTimer -= dt;
-    if (!attract && wisps < wispTarget && wispTimer <= 0) {
-      spawnWisp();
-      wispTimer = 5;
+    // Moths keep coming, quicker with the wave.
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnMoth();
+      const interval = Math.max(MOTH.minInterval, MOTH.interval * Math.pow(MOTH.intervalScale, state.wave - 1));
+      spawnTimer = interval * random.range(0.7, 1.3);
     }
 
-    // The keeper: steer, dash, and drift to a stop.
-    if (dash && p.dashCool <= 0 && p.dashT <= 0) {
-      p.dashT = PLAYER.dashTime;
-      p.dashCool = PLAYER.dashCooldown;
-      const fx = dir.x !== 0 || dir.y !== 0 ? dir : { x: Math.cos(p.facing), y: Math.sin(p.facing) };
-      p.vx = fx.x * PLAYER.dashSpeed;
-      p.vy = fx.y * PLAYER.dashSpeed;
-    }
-    if (p.dashT > 0) {
-      p.dashT -= dt;
-    } else {
-      p.vx = dir.x * PLAYER.speed;
-      p.vy = dir.y * PLAYER.speed;
-    }
-    if (p.dashCool > 0) p.dashCool -= dt;
-    if (p.invuln > 0) p.invuln -= dt;
-    p.x = Math.min(FIELD.width - PLAYER.radius, Math.max(PLAYER.radius, p.x + p.vx * dt));
-    p.y = Math.min(FIELD.height - PLAYER.radius, Math.max(PLAYER.radius, p.y + p.vy * dt));
-    if (dir.x !== 0 || dir.y !== 0) p.facing = Math.atan2(dir.y, dir.x);
-
-    // Embers fall and sway; wisps hunt the keeper.
-    for (const item of state.items) {
-      if (!item.active) continue;
-      if (item.kind === KIND_WISP) {
-        const dx = p.x - item.x;
-        const dy = p.y - item.y;
-        const d = Math.hypot(dx, dy) || 1;
-        item.x += (dx / d) * item.speed * dt;
-        item.y += (dy / d) * item.speed * dt;
-      } else {
-        item.y += item.speed * dt;
-        item.x += Math.sin(state.time * item.swaySpeed + item.swayPhase) * EMBER.sway * dt;
-        if (item.y - item.radius > FIELD.height) item.active = false;
+    // The flash: zap the nearest moth in the aimed lane.
+    if (!attract && aim.flash && state.flashCool <= 0) {
+      state.flashCool = FLASH.cooldown;
+      state.beamLane = aim.lane;
+      state.beamT = FLASH.beamTime;
+      let target = null;
+      for (const m of state.moths) {
+        if (!m.active || m.lane !== aim.lane) continue;
+        if (target === null || m.x < target.x) target = m;
+      }
+      if (target) {
+        target.active = false;
+        const dist = target.x - LIGHTHOUSE.x;
+        let points = MOTH.points + Math.floor(dist / MOTH.distanceBonus);
+        if (target.kind === KIND_GOLDEN) points *= GOLDEN.mult;
+        if (dist < MOTH.saveRange) {
+          points += MOTH.saveBonus;
+          state.saves += 1;
+          events |= EVENT_SAVE;
+        }
+        state.streak += 1;
+        state.mult = Math.min(STREAK.maxMult, 1 + Math.floor(state.streak / STREAK.perStep));
+        state.score += points * state.mult;
+        burst(target.x, target.y, target.kind === KIND_GOLDEN ? '#ffd94d' : '#b78cff', 12);
+        events |= EVENT_COLLECT;
       }
     }
 
-    if (!attract) {
-      // Pickups and hits.
-      for (const item of state.items) {
-        if (!item.active) continue;
-        const dx = p.x - item.x;
-        const dy = p.y - item.y;
-        const reach = PLAYER.radius + item.radius;
-        if (dx * dx + dy * dy > reach * reach) continue;
-        if (item.kind === KIND_WISP) {
-          if (p.invuln > 0 || p.dashT > 0) continue;
-          item.active = false;
+    // Moths fly left; golden ones zigzag between the lanes' edges.
+    for (const m of state.moths) {
+      if (!m.active) continue;
+      m.x -= m.speed * dt;
+      if (m.kind === KIND_GOLDEN) {
+        m.y = LANES[m.lane] + Math.sin(state.time * m.zigSpeed + m.zigPhase) * 46;
+      }
+      if (m.x < LIGHTHOUSE.breachX) {
+        m.active = false;
+        if (!attract) {
           state.lives -= 1;
-          state.combo = 0;
+          state.streak = 0;
           state.mult = 1;
-          p.invuln = PLAYER.invulnerable;
-          burst(p.x, p.y, '#ff5a5a', 18);
+          burst(LIGHTHOUSE.x + 40, LANES[m.lane], '#ff5a5a', 16);
           events |= EVENT_HIT;
           if (state.lives <= 0) events |= EVENT_OVER;
-        } else {
-          item.active = false;
-          const base = item.kind === KIND_GOLDEN ? GOLDEN.points : EMBER.points;
-          state.combo += 1;
-          state.mult = Math.min(COMBO.maxMult, 1 + Math.floor(state.combo / COMBO.perStep));
-          state.score += base * state.mult;
-          burst(item.x, item.y, item.kind === KIND_GOLDEN ? '#ffd94d' : '#ff9d2e', item.kind === KIND_GOLDEN ? 16 : 8);
-          events |= EVENT_COLLECT;
         }
       }
     }
 
-    // Sparks fade; dead items leave the pool.
     for (const s of state.sparks) {
       s.life -= dt;
       s.x += s.vx * dt;
       s.y += s.vy * dt;
-      s.vy += 260 * dt;
+      s.vy += 240 * dt;
     }
     state.sparks = state.sparks.filter((s) => s.life > 0);
-    state.items = state.items.filter((i) => i.active);
+    state.moths = state.moths.filter((m) => m.active);
     return events;
   }
 

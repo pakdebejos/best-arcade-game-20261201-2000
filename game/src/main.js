@@ -2,11 +2,11 @@
 // (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
 // moves between four screens: title, play, paused and game over.
 //
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
+// ?seed=N fixes the moth pattern. ?shot=start|play|end (with &seed=N) stages that scene
 // instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
 import { BEST_KEY, LIVES, STEP } from './config.js';
 import { createRandom } from './random.js';
-import { createWorld, EVENT_COLLECT, EVENT_HIT, EVENT_OVER } from './world.js';
+import { createWorld, EVENT_COLLECT, EVENT_HIT, EVENT_OVER, EVENT_SAVE } from './world.js';
 import { ACTION_CONFIRM, ACTION_PAUSE, ACTION_RESTART, createInput } from './input.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 import { stageShot } from './shots.js';
@@ -87,7 +87,10 @@ function runGame() {
     world.reset();
     accumulator = 0;
     screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
+    // Drain any flash queued while the title was up, so starting with
+    // Space does not fire the beam before the player has aimed.
+    input.aim();
+    announce(`Playing. ${LIVES} beacon lights.`);
   }
 
   function endGame() {
@@ -114,14 +117,15 @@ function runGame() {
 
   function step() {
     if (screen === SCREEN_TITLE) {
-      world.step(STEP, { x: 0, y: 0 }, false, true);
+      world.step(STEP, { lane: 1, flash: false }, true);
       return;
     }
-    const events = world.step(STEP, input.direction(), input.takeDash(), false);
-    if (events & EVENT_COLLECT) beep(520 + world.state.combo * 24, 0.09, 'sine', 0.08);
-    if (events & EVENT_HIT) beep(140, 0.25, 'sawtooth', 0.1);
+    const events = world.step(STEP, input.aim(), false);
+    if (events & EVENT_COLLECT) beep(660 + world.state.streak * 18, 0.08, 'sine', 0.08);
+    if (events & EVENT_SAVE) beep(990, 0.16, 'triangle', 0.1);
+    if (events & EVENT_HIT) beep(120, 0.3, 'sawtooth', 0.1);
     if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
+    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'A moth got through. 1 beacon light left.' : `A moth got through. ${world.state.lives} beacon lights left.`);
   }
 
   function frame(now) {
@@ -140,7 +144,7 @@ function runGame() {
     renderer.draw(world.state, screen, best);
   }
 
-  // Leaving the tab pauses a running game rather than letting wisps hunt unseen.
+  // Leaving the tab pauses a running game rather than letting moths fly unseen.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && screen === SCREEN_PLAY) {
       screen = SCREEN_PAUSED;
@@ -153,15 +157,14 @@ function runGame() {
     const s = world.state;
     return {
       screen, score: s.score, lives: s.lives, wave: s.wave,
-      combo: s.combo, mult: s.mult,
-      player: { x: Math.round(s.player.x), y: Math.round(s.player.y), dashCool: +s.player.dashCool.toFixed(2) },
-      embers: s.items.filter((i) => i.kind !== 'wisp').length,
-      wisps: s.items.filter((i) => i.kind === 'wisp').length,
+      streak: s.streak, mult: s.mult, saves: s.saves,
+      lane: s.lane, flashCool: +s.flashCool.toFixed(2),
+      moths: s.moths.length,
     };
   };
   window.__game = { world };
 
-  announce('Emberfall Harvest. Press Space or click to start.');
+  announce('Lighthouse Keeper. Press Space or click to start.');
   requestAnimationFrame(frame);
 }
 
